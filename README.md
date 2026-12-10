@@ -91,6 +91,44 @@ For the hash-fragment class, server telemetry is blind, so the sensor moves to t
 
 The severity of an open redirect is a property of what rides through it -- score the passenger, never the vehicle, and never allowlist a host whose redirect behavior you have not personally audited.
 
+## The dialectic: exact-string allowlists are the best defense -- and they leak anyway
+
+State the strongest version, because it deserves it: the provider-side control stack is genuinely good when fully deployed. Exact-string `redirect_uri` matching (no wildcards, byte-for-byte comparison on both the authorization and exchange legs), PKCE S256 mandatory for every public client, short code lifetimes with single-use enforcement, and the issuer rejecting any authorization request whose `redirect_uri` was not registered verbatim. Against that stack, the classic `next=`-inside-`redirect_uri` chain dies at registration time -- you cannot get the poisoned URI into the allowlist if exact matching is real. So where does the class survive? Three places the defense does not reach. First, the allowlist is only as true as its inventory: the most common real-world defeat of exact matching is that a host in the registered URI decayed -- expired domain, decommissioned subdomain, takeover-able dangling CNAME -- and the attacker does not bypass the validator, they inherit a legitimate position inside it. Second, the stack protects the provider-to-app leg and nothing after it; the app's own post-auth `next` handling, reset links, and 307 relays are unguarded by anything OAuth ever specified. I lose the argument on any client that has actually deployed the full provider stack and keeps its allowlist reconciled with DNS; I win it everywhere else, which is most estates I test.
+
+## End-to-end trace: one authorization code from click to collector
+
+Take the OAuth chain with one concrete artifact -- a single authorization code -- and follow it. (1) Victim clicks `https://sso.provider.example/authorize?client_id=app&redirect_uri=https%3A%2F%2Fsso.target.example%2Fauth%2Fcallback%3Fnext%3Dhttps%3A%2F%2Fcoll.example%2Fc&response_type=code`. (2) The provider validates `redirect_uri` against registration -- it matches exactly. (3) Provider authenticates the victim (session cookie, no interaction), issues code `c_X1...`, and responds 302 to the registered URI. (4) `sso.target.example/auth/callback` receives `code` plus `next`, completes its own token exchange with the provider (that leg succeeds -- the code was issued to it), then reads `next` and emits `302 Location: https://coll.example/c?code=c_X1...`. Note the stage transition: the code has now crossed from a legitimate holder to attacker-controlled space while remaining unexpired. (5) The collector, a bare handler, immediately POSTs to the provider's token endpoint replaying the app's own exchange parameters if the client is public and PKCE-less; the provider returns `access_token`.
+
+## Actor tiers on the same weakness
+
+A script kiddie finds the redirect with an automated param-miner, reports it or abuses it as-is: naked `?next=` links mass-mailed from a lookalike domain, the redirect shown plainly in the URL bar after the first hop, conversion rates miserable, and the access logs full of `attacker-xyz.com` strings a SOC greps in one afternoon. An organized set does the inventory work first: enumerate the allowlist via history (certificate transparency, Wayback of the provider's well-known config), find the decayed host, and stage the collector on infrastructure that mimics the post-auth page of the real app. What defenders see is quieter: provider auth logs showing the historical `redirect_uri` pattern -- everything validates -- and the only anomaly is a slightly different referrer distribution in the app's post-auth page. The resourced tier attacks the seam without ever touching the redirect: they phish the OAuth *consent* screen with a legitimate app registration (illicit consent grant), which produces zero redirect anomalies because every URI involved is real, registered, and exact-matched.
+
+## Detection artifact: new redirect_uri per client
+
+```yaml
+title: OAuth redirect_uri Not Previously Seen for Client
+id: 7c2e91aa-4d30-4f8e-b6c1-redirect01
+status: experimental
+logsource:
+    category: application
+    product: oauth_provider   # Okta system log / Entra sign-in logs
+detection:
+    selection:
+        event_name|contains: 'authorization'
+    timeframe: 90d
+    condition: selection | count() by client_id, redirect_uri <= 1
+falsepositives:
+    - New SSO application onboarding
+    - Test clients promoted to production
+level: high
+```
+
+The false-positive budget: against exact-matching providers this rule should be near-silent, because registered URIs are static -- which is precisely its value. Expected noise is onboarding events and environment promotions, both of which arrive through change tickets, so the operational budget is a handful of events per month and each one deserves a look. On a first-party SSO handler with permissive URI parsing, expect more; that elevated baseline is itself a finding about your handler. A rule that fires constantly against permissive parsing is not a broken rule -- it is a permissive parser announcing itself.
+
+## What I would hunt next
+
+Two adjacent surfaces. First: redirect behavior of logout and SLO endpoints -- nobody validates them, they are allowlisted in SAML metadata, and an SLO that bounces through attacker space can ride a relay state or a session-termination token. Second: the decay inventory as a continuous program -- I would diff every allowlist in the estate (OAuth registrations, SAML ACS and entity IDs, CSP connect-src, mail-gateway link allowlists) against live DNS weekly, because the passivescan of "which trusted host died this week" is the cheapest early-warning system this class admits.
+
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
