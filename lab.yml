@@ -1,0 +1,22 @@
+# LAB-ONLY. Stand up the redirect lab and reproduce
+# v5-poc/open-redirect-chains-poc.py in under 10 minutes:
+#
+#   docker compose -f open-redirect-chains-lab.yml up -d --build
+#   docker compose -f open-redirect-chains-lab.yml exec lab python /poc.py
+#
+# The app deliberately ships a PREFIX-UNANCHORED validator: it accepts a value
+# when the allowlisted host string appears anywhere in it, which the suffix-host
+# and substring probes classify. POST /login answers 307 with the body intact
+# to demonstrate the relay primitive.
+services:
+  lab:
+    image: python:3.12-alpine
+    container_name: redirect-lab
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../v5-poc/open-redirect-chains-poc.py:/poc.py:ro
+      - ./open-redirect-chains-lab-app:/app:ro
+    working_dir: /app
+    # One-shot setup inside the container: nothing to install, stdlib only.
+    command: sh -c "python app.py"
