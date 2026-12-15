@@ -150,3 +150,14 @@ v5-lab/open-redirect-chains-lab.yml runs a stdlib app whose validator accepts an
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
+
+## The senior layer
+
+### Where it breaks at scale
+Open redirect on its own is an information-severity finding, and senior operators stop reporting it alone. The question at scale is not "does it redirect" but "what consumes redirect targets as trust decisions" — OAuth `redirect_uri` validation, SAML relay state, email link builders, token-carrying post-login jumps. One redirect primitive in an SSO estate is a token-theft primitive.
+
+### The advanced variant
+Own the filter-bypass matrix (path-normalization, scheme confusion, `//`-prefix, URL-parser differentials between the validator and the browser) only as far as it serves a chain: redirect → authorization-code interception → account takeover is the canonical senior demonstration. When the redirect is in an email, the impact is phishing-with-valid-brand, and that is a different, harder conversation with the client — write it that way.
+
+### The hand-off
+The OAuth chain mechanics are in `authentication-bypass-methods`; the phishing-with-valid-domain social-engineering frame is in `social-engineering-assessment`.
