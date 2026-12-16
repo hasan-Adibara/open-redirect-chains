@@ -20,7 +20,7 @@ The surface is any place the application takes a URL-shaped value and navigates 
 
 Beyond the query parameter sit three quiet surfaces. Meta refresh tags built from parameters. Client-side routers that navigate from `location.hash`, which never reaches the server, so both the attack and its evidence are invisible to server logs and WAF telemetry. And cookies set by analytics or A/B layers that later feed `Location:` construction -- attacker-settable through any sibling-subdomain XSS or a crafted campaign link. Every one of these moves the redirect off the path your monitoring watches. A hash-fragment redirect leaves no server-side trace at all; from the network's point of view, the victim navigated themselves.
 
-## The operator decision path
+## The operator's forks
 
 The real decision tree starts after your first baseline probe lands a 302. The first fork: do you report it now or trace it? The tempting option is to file the Low immediately -- it is a confirmed finding, the ticket closes, the count goes up. That is the wrong turn, because a standalone redirect is worth almost nothing and burns the disclosure conversation before you know whether you are holding a Low or a Critical. The right move is to spend an hour mapping the passengers: what parameters ride the flow, whether the redirect sits inside an OAuth or reset flow, and whether the target host appears in any allowlist.
 
@@ -69,7 +69,7 @@ csrf=valid&amount=100&to=acct_victim
 
 Read the third column as the passenger manifest in disguise: the less the target logs, the more the attacker can repeat the technique against the same victim without burning it.
 
-## Opsec and cost accounting
+## The opsec budget
 
 This class is cheap to test and cheap to attack, which is exactly why it is dangerous. The baseline probe pass above is eight requests per parameter endpoint -- against an estate with 40 redirect-shaped endpoints, that is a few hundred requests, all logged with attacker strings in the `next=` value. The log noise is trivial, but the artifacts are not: your probe URLs persist in access logs for months, and a defender who greps for `attacker.example` can reconstruct your entire test sequence. The quietest technique is the hash-fragment navigation -- zero server-side artifacts. The loudest is the 307 relay demonstration against a payment endpoint, because a successful relay writes a real (modified or duplicated) transaction into the backend system. On client engagements I never relay a POST through a 307 on a production payment flow without written sign-off; I use a sandbox endpoint or a self-registered account, and state the transaction ID in the report so their fraud team can trace and reverse it. The OAuth chain sits in between: the provider logs the code issuance and redemption permanently. Budget one cleaning conversation with the client per OAuth chain demonstrated.
 
@@ -91,11 +91,11 @@ For the hash-fragment class, server telemetry is blind, so the sensor moves to t
 
 The severity of an open redirect is a property of what rides through it -- score the passenger, never the vehicle, and never allowlist a host whose redirect behavior you have not audited.
 
-## The dialectic: exact-string allowlists are the best defense -- and they leak anyway
+## The honest counterargument: exact-string allowlists are the best defense -- and they leak anyway
 
 State the strongest version, because it deserves it: the provider-side control stack is genuinely good when fully deployed. Exact-string `redirect_uri` matching (no wildcards, byte-for-byte comparison on both the authorization and exchange legs), PKCE S256 mandatory for public clients, short code lifetimes with single-use enforcement, and the issuer rejecting any authorization request whose `redirect_uri` was not registered verbatim. Against that stack, the classic `next=`-inside-`redirect_uri` chain dies at registration time -- you cannot get the poisoned URI into the allowlist if exact matching is real. So where does the class survive? Three places the defense does not reach. First, the allowlist is only as true as its inventory: the most common real-world defeat of exact matching is that a host in the registered URI decayed -- expired domain, decommissioned subdomain, takeover-able dangling CNAME -- and the attacker does not bypass the validator, they inherit a legitimate position inside it. Second, the stack protects the provider-to-app leg and nothing after it; the app's own post-auth `next` handling, reset links, and 307 relays are unguarded by anything OAuth ever specified. I lose the argument on any client that has actually deployed the full provider stack and keeps its allowlist reconciled with DNS; I win it everywhere else, which is most estates I test.
 
-## End-to-end trace: one authorization code from click to collector
+## One run, start to finish: one authorization code from click to collector
 
 Take the OAuth chain with one concrete artifact -- a single authorization code -- and follow it. (1) Victim clicks `https://sso.provider.example/authorize?client_id=app&redirect_uri=https%3A%2F%2Fsso.target.example%2Fauth%2Fcallback%3Fnext%3Dhttps%3A%2F%2Fcoll.example%2Fc&response_type=code`. (2) The provider validates `redirect_uri` against registration -- it matches exactly. (3) Provider authenticates the victim (session cookie, no interaction), issues code `c_X1...`, and responds 302 to the registered URI. (4) `sso.target.example/auth/callback` receives `code` plus `next`, completes its own token exchange with the provider (that leg succeeds -- the code was issued to it), then reads `next` and emits `302 Location: https://coll.example/c?code=c_X1...`. Note the stage transition: the code has now crossed from a legitimate holder to attacker-controlled space while remaining unexpired. (5) The collector, a bare handler, immediately POSTs to the provider's token endpoint replaying the app's own exchange parameters if the client is public and PKCE-less; the provider returns `access_token`.
 
